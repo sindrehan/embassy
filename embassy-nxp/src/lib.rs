@@ -13,12 +13,12 @@ pub mod casper;
 #[cfg(lpc55)]
 pub mod dma;
 pub mod gpio;
-#[cfg(kinetis)]
-pub mod lpuart;
 #[cfg(lpc55)]
 pub mod hashcrypt;
-#[cfg(lpc55)]
+#[cfg(any(lpc55, kinetis))]
 pub mod i2c;
+#[cfg(kinetis)]
+pub mod lpuart;
 #[cfg(lpc55)]
 pub mod pint;
 #[cfg(lpc55)]
