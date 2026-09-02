@@ -18,6 +18,8 @@ pub mod hashcrypt;
 #[cfg(any(lpc55, kinetis))]
 pub mod i2c;
 #[cfg(kinetis)]
+pub mod intmux;
+#[cfg(kinetis)]
 pub mod lpuart;
 #[cfg(lpc55)]
 pub mod pint;
