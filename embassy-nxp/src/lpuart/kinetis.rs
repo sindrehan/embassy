@@ -29,10 +29,10 @@
 use core::cell::RefCell;
 use core::future::poll_fn;
 use core::marker::PhantomData;
+use core::mem::DropGuard;
 use core::task::Poll;
 
 use critical_section::Mutex;
-use embassy_hal_internal::drop::OnDrop;
 use embassy_hal_internal::{Peri, PeripheralType};
 use embassy_sync::waitqueue::AtomicWaker;
 use embedded_io::ErrorKind;
@@ -473,7 +473,7 @@ impl<'d> LpuartTx<'d, Async> {
         let state = self.state;
         let _wake_guard = crate::power::wake_guard();
         start_write(regs, state);
-        let _on_drop = OnDrop::new(move || finish_write(regs, state, true));
+        let _on_drop = DropGuard::new((), move |()| finish_write(regs, state, true));
 
         if let Some((channel, request)) = &mut self.dma {
             critical_section::with(|_| regs.baud().modify(|w| w.set_tdmae(true)));
@@ -522,7 +522,7 @@ impl<'d> LpuartTx<'d, Async> {
         let regs = self.info.regs;
         let state = self.state;
         let _wake_guard = crate::power::wake_guard();
-        let _on_drop = OnDrop::new(move || finish_write(regs, state, true));
+        let _on_drop = DropGuard::new((), move |()| finish_write(regs, state, true));
         poll_fn(|cx| {
             self.state.tx_waker.register(cx.waker());
             if regs.stat().read().tc() {
@@ -727,7 +727,7 @@ impl<'d> LpuartRx<'d, Async> {
         }
         let regs = self.info.regs;
         let _wake_guard = crate::power::wake_guard();
-        let _on_drop = OnDrop::new(move || stop_read(regs));
+        let _on_drop = DropGuard::new((), move |()| stop_read(regs));
 
         if let Some((channel, request)) = &mut self.dma {
             clear_stat(regs, |s| {
@@ -804,7 +804,7 @@ impl<'d> LpuartRx<'d, Async> {
         }
         let regs = self.info.regs;
         let _wake_guard = crate::power::wake_guard();
-        let _on_drop = OnDrop::new(move || stop_read(regs));
+        let _on_drop = DropGuard::new((), move |()| stop_read(regs));
         poll_fn(|cx| {
             self.state.rx_waker.register(cx.waker());
             match self.read_available(buffer) {

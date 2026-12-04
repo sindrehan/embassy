@@ -11,9 +11,9 @@
 
 use core::future::poll_fn;
 use core::marker::PhantomData;
+use core::mem::DropGuard;
 use core::task::Poll;
 
-use embassy_hal_internal::drop::OnDrop;
 use embassy_hal_internal::{Peri, PeripheralType};
 use embassy_sync::waitqueue::AtomicWaker;
 pub use embedded_hal_1::spi::{Phase, Polarity};
@@ -455,7 +455,7 @@ impl<'d, M: Mode> Spi<'d, M> {
         let _wake_guard = crate::power::wake_guard();
         let irq = self.irq;
         stop(regs, irq);
-        let _on_drop = OnDrop::new(move || stop(regs, irq));
+        let _on_drop = DropGuard::new((), move |()| stop(regs, irq));
 
         if self.dma.is_some() {
             let mut outgoing = [0; 64];
@@ -538,12 +538,12 @@ impl<'d, M: Mode> Spi<'d, M> {
             w.set_tfff_re(true);
             w.set_tfff_dirs(true);
         });
-        let on_drop = OnDrop::new(move || stop(regs, None));
+        let on_drop = DropGuard::new((), move |()| stop(regs, None));
         regs.mcr().modify(|w| w.set_halt(false));
         let (rx, tx) = embassy_futures::join::join(rx, tx).await;
         halt(regs);
         regs.rser().write(|_| {});
-        on_drop.defuse();
+        DropGuard::dismiss(on_drop);
 
         if rx.is_err() || tx.is_err() {
             return Err(Error::Dma);
@@ -566,7 +566,7 @@ impl<'d, M: Mode> Spi<'d, M> {
         let _wake_guard = crate::power::wake_guard();
         let irq = self.irq;
         stop(regs, irq);
-        let _on_drop = OnDrop::new(move || stop(regs, irq));
+        let _on_drop = DropGuard::new((), move |()| stop(regs, irq));
 
         if self.dma.is_some() {
             let mut offset = 0;

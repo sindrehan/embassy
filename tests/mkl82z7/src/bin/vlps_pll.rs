@@ -61,7 +61,7 @@ async fn main(_spawner: Spawner) {
         Timer::after_millis(20).await;
 
         let status = embassy_nxp::pac::MCG.s().read();
-        assert_eq!(status.clkst(), Clkst::_11);
+        assert!(status.clkst() == Clkst::_11);
         assert!(status.lock0());
 
         wakes += 1;

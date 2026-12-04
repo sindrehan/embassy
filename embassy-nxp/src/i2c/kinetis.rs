@@ -16,9 +16,9 @@
 
 use core::future::{Future, poll_fn};
 use core::marker::PhantomData;
+use core::mem::DropGuard;
 use core::task::Poll;
 
-use embassy_hal_internal::drop::OnDrop;
 use embassy_hal_internal::interrupt::InterruptExt as _;
 use embassy_hal_internal::{Peri, PeripheralType};
 use embassy_sync::waitqueue::AtomicWaker;
@@ -532,7 +532,7 @@ impl<'d, M: Mode> I2c<'d, M> {
 
     async fn transaction_inner_impl(&mut self, address: u8, operations: &mut [Operation<'_>]) -> Result<(), Error> {
         let regs = self.info.regs;
-        let on_drop = OnDrop::new(move || abort_transfer(regs));
+        let on_drop = DropGuard::new((), move |()| abort_transfer(regs));
         let count = operations.len();
         let mut index = 0;
         let mut started = false;
@@ -678,7 +678,7 @@ impl<'d, M: Mode> I2c<'d, M> {
         if started && !stopped {
             self.stop().await;
         }
-        on_drop.defuse();
+        DropGuard::dismiss(on_drop);
         Ok(())
     }
 

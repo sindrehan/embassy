@@ -9,9 +9,9 @@
 
 use core::cell::RefCell;
 use core::marker::PhantomData;
+use core::mem::DropGuard;
 
 use critical_section::Mutex;
-use embassy_hal_internal::drop::OnDrop;
 use embassy_hal_internal::interrupt::InterruptExt;
 use embassy_hal_internal::{Peri, PeripheralType};
 pub use embedded_hal_1::spi::{Phase, Polarity};
@@ -200,13 +200,13 @@ impl<'d> Spis<'d, Blocking> {
         self.select.arm_rising_edge_flag();
         run(self.info);
 
-        let on_drop = OnDrop::new(|| abort(self.info, self.state));
+        let on_drop = DropGuard::new((), |()| abort(self.info, self.state));
         while !self.select.rising_edge_flag() {
             service(self.info, self.state);
         }
         self.select.disarm_edge();
         let result = finish(self.info, self.state);
-        on_drop.defuse();
+        DropGuard::dismiss(on_drop);
         result
     }
 }
@@ -295,10 +295,10 @@ impl<'d> Spis<'d, Async> {
         let select_rise = self.select.rising_edge_future();
         run(info);
 
-        let on_drop = OnDrop::new(move || abort(info, state));
+        let on_drop = DropGuard::new((), move |()| abort(info, state));
         select_rise.await;
         let result = finish(info, state);
-        on_drop.defuse();
+        DropGuard::dismiss(on_drop);
         result
     }
 }

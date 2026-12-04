@@ -6,10 +6,10 @@
 #![macro_use]
 
 use core::future::poll_fn;
+use core::mem::DropGuard;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::task::Poll;
 
-use embassy_hal_internal::drop::OnDrop;
 use embassy_hal_internal::{Peri, PeripheralType};
 use embassy_sync::waitqueue::AtomicWaker;
 
@@ -241,7 +241,7 @@ fn calibrate(regs: Regs, averaging: Averaging) -> Result<(), Error> {
 
 fn init<T: Instance>(config: Config) -> Result<(), Error> {
     T::enable_clock();
-    let on_error = OnDrop::new(deinit::<T>);
+    let on_error = DropGuard::new((), |()| deinit::<T>());
     let regs = T::info().regs;
 
     regs.sc1(0).write(|w| w.set_adch(Adch::_11111));
@@ -255,7 +255,7 @@ fn init<T: Instance>(config: Config) -> Result<(), Error> {
     regs.sc2().write(|w| w.set_refsel(Refsel::_00));
 
     calibrate(regs, config.averaging)?;
-    on_error.defuse();
+    DropGuard::dismiss(on_error);
     Ok(())
 }
 
@@ -348,7 +348,7 @@ impl<'d, T: InterruptInstance> Adc<'d, T, Async> {
             start_conversion(regs, channel, mux_b, true);
         });
 
-        let on_drop = OnDrop::new(stop_conversion::<T>);
+        let on_drop = DropGuard::new((), |()| stop_conversion::<T>());
         let result = poll_fn(|cx| {
             state.waker.register(cx.waker());
             match state.result.load(Ordering::Acquire) {
@@ -358,7 +358,7 @@ impl<'d, T: InterruptInstance> Adc<'d, T, Async> {
         })
         .await;
         stop_conversion::<T>();
-        on_drop.defuse();
+        DropGuard::dismiss(on_drop);
         result
     }
 
