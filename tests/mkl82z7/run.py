@@ -35,6 +35,7 @@ TESTS = {
     "adc_lifecycle": Test("onboard"),
     "adc_dedicated": Test("onboard"),
     "i2c": Test("onboard"),
+    "i2c_suspend": Test("onboard"),
     "intmux": Test("onboard"),
     "lpuart": Test("onboard"),
     "lpuart_dma": Test("onboard"),

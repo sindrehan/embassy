@@ -12,6 +12,9 @@
 //! The `time` feature bounds transactions by [`Config::timeout`]. [`I2c::recover_bus`] can be
 //! called explicitly after an error; retry and automatic-recovery policy belongs to the
 //! application.
+//!
+//! [`I2c::suspend`] disconnects SCL and SDA while the bus is unpowered and [`I2c::resume`]
+//! brings the controller back.
 #![macro_use]
 
 use core::future::{Future, poll_fn};
@@ -63,6 +66,8 @@ pub enum Error {
     SclHeldLow,
     /// SDA remained low after bus recovery.
     SdaHeldLow,
+    /// The controller is suspended. Call `resume` before using the bus.
+    Suspended,
 }
 
 impl embedded_hal_1::i2c::Error for Error {
@@ -74,7 +79,7 @@ impl embedded_hal_1::i2c::Error for Error {
             Error::AddressNack => ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address),
             Error::DataNack => ErrorKind::NoAcknowledge(NoAcknowledgeSource::Data),
             Error::InvalidReadBufferLength => ErrorKind::Other,
-            Error::Dma | Error::Timeout => ErrorKind::Other,
+            Error::Dma | Error::Timeout | Error::Suspended => ErrorKind::Other,
         }
     }
 }
@@ -149,6 +154,7 @@ pub struct I2c<'d, M: Mode> {
     scl_mux: Mux,
     sda_mux: Mux,
     config: Config,
+    suspended: bool,
     _phantom: PhantomData<M>,
 }
 
@@ -284,6 +290,7 @@ impl<'d> I2c<'d, Blocking> {
             scl_mux,
             sda_mux,
             config,
+            suspended: false,
             _phantom: PhantomData,
         }
     }
@@ -322,6 +329,7 @@ impl<'d> I2c<'d, Async> {
             scl_mux,
             sda_mux,
             config,
+            suspended: false,
             _phantom: PhantomData,
         }
     }
@@ -515,6 +523,9 @@ impl<'d, M: Mode> I2c<'d, M> {
     }
 
     async fn transaction_inner_async(&mut self, address: u8, operations: &mut [Operation<'_>]) -> Result<(), Error> {
+        if self.suspended {
+            return Err(Error::Suspended);
+        }
         let timeout = self.timeout();
         let _wake_guard = crate::power::wake_guard();
         timeout
@@ -523,6 +534,9 @@ impl<'d, M: Mode> I2c<'d, M> {
     }
 
     async fn transaction_inner_blocking(&mut self, address: u8, operations: &mut [Operation<'_>]) -> Result<(), Error> {
+        if self.suspended {
+            return Err(Error::Suspended);
+        }
         let timeout = self.timeout();
         let _wake_guard = crate::power::wake_guard();
         timeout
@@ -687,6 +701,9 @@ impl<'d, M: Mode> I2c<'d, M> {
     /// Recovery temporarily routes SCL and SDA to open-drain GPIO, attempts a STOP condition if
     /// SDA is low, then restores the I2C pin mux and controller configuration.
     pub fn recover_bus(&mut self) -> Result<(), Error> {
+        if self.suspended {
+            return Err(Error::Suspended);
+        }
         let regs = self.info.regs;
         abort_transfer(regs);
         regs.c1().modify(|w| w.set_iicen(false));
@@ -726,6 +743,43 @@ impl<'d, M: Mode> I2c<'d, M> {
         configure_controller(regs, (&self.scl, self.scl_mux), (&self.sda, self.sda_mux), &self.config);
         result
     }
+
+    /// Disable the controller and disconnect SCL and SDA, with their pulls and input buffers.
+    ///
+    /// Use this while the bus is unpowered, where a pull-up would feed the bus and a floating
+    /// input would draw current. Peripheral and pin ownership are retained. Transfers and bus
+    /// recovery return [`Error::Suspended`] until [`resume`](Self::resume). Calling this again
+    /// has no effect.
+    pub fn suspend(&mut self) {
+        if self.suspended {
+            return;
+        }
+        let regs = self.info.regs;
+        abort_transfer(regs);
+        regs.c1().modify(|w| w.set_iicen(false));
+        disconnect_pin(&self.scl);
+        disconnect_pin(&self.sda);
+        self.suspended = true;
+    }
+
+    /// Reconnect SCL and SDA and enable the controller with its configuration. Does nothing
+    /// unless suspended.
+    pub fn resume(&mut self) {
+        if self.suspended {
+            configure_controller(
+                self.info.regs,
+                (&self.scl, self.scl_mux),
+                (&self.sda, self.sda_mux),
+                &self.config,
+            );
+            self.suspended = false;
+        }
+    }
+
+    /// Whether the controller is disabled and its pins are disconnected.
+    pub fn is_suspended(&self) -> bool {
+        self.suspended
+    }
 }
 
 fn prepare_recovery_pin(pin: &AnyPin, pullup: bool) {
@@ -751,6 +805,15 @@ fn release_pin(pin: &AnyPin) {
         .gpio()
         .pddr()
         .modify(|w| w.set_pdd(pin.pin_number() as usize, false));
+}
+
+fn disconnect_pin(pin: &AnyPin) {
+    release_pin(pin);
+    pin.pcr().modify(|w| {
+        w.set_mux(Mux::Mux0);
+        w.set_ode(false);
+        w.set_pe(false);
+    });
 }
 
 fn pin_is_high(pin: &AnyPin) -> bool {
@@ -785,14 +848,8 @@ impl<'d, M: Mode> Drop for I2c<'d, M> {
             }
         }
 
-        for pin in [&self.scl, &self.sda] {
-            release_pin(pin);
-            pin.pcr().modify(|w| {
-                w.set_mux(Mux::Mux0);
-                w.set_ode(false);
-                w.set_pe(false);
-            });
-        }
+        disconnect_pin(&self.scl);
+        disconnect_pin(&self.sda);
         (self.info.disable_clock)();
     }
 }
